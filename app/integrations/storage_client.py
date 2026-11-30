@@ -90,7 +90,12 @@ def guardar(contenido: bytes, carpeta: str) -> ArchivoGuardado:
     tipo = validar(contenido)
     ruta = f"{carpeta}/{uuid.uuid4().hex}.{tipo.extension}"
     if _es_azure():
-        _contenedor().upload_blob(name=ruta, data=contenido, overwrite=True)
+        from azure.storage.blob import ContentSettings
+
+        # Sin el tipo, Azure lo sirve como application/octet-stream y el navegador descarga el video
+        _contenedor().upload_blob(
+            name=ruta, data=contenido, overwrite=True, content_settings=ContentSettings(content_type=tipo.mime)
+        )
     else:
         destino = Path(get_settings().uploads_dir) / ruta
         destino.parent.mkdir(parents=True, exist_ok=True)

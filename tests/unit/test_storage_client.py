@@ -63,9 +63,11 @@ def test_url_publica_respeta_urls_viejas():
 class ContenedorFalso:
     def __init__(self):
         self.subidos = {}
+        self.tipos = {}
 
-    def upload_blob(self, name, data, overwrite):
+    def upload_blob(self, name, data, overwrite, content_settings):
         self.subidos[name] = data
+        self.tipos[name] = content_settings.content_type
 
     def delete_blob(self, ruta):
         self.subidos.pop(ruta, None)
@@ -82,6 +84,7 @@ def test_guarda_en_azure_y_borra(monkeypatch):
 
     guardado = storage_client.guardar(PNG, "reportes")
     assert contenedor.subidos[guardado.ruta] == PNG
+    assert contenedor.tipos[guardado.ruta] == "image/png"
     assert storage_client.url_publica(guardado.ruta).startswith(
         "https://cuenta.blob.core.windows.net/evidencias/reportes/"
     )

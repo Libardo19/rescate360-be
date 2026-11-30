@@ -1,7 +1,7 @@
 param(
     [string]$ResourceGroup = 'rg-rescate360',
-    [string]$Location = 'eastus',
-    [string]$AcrName = 'acrrescate360',
+    [string]$Location = 'westus2',
+    [string]$AcrName = 'acrrescate360sa1',
     [string]$ImageName = 'rescate360-api',
     [string]$EnvironmentName = 'env-rescate360',
     [string]$AppName = 'rescate360-api'
@@ -22,13 +22,18 @@ Comprobar-ExitCode 'No se pudo autenticar con Azure. Ejecuta az login.'
 $valores = @{}
 $envFile = Join-Path (Get-Location) '.env.azure'
 if (Test-Path -LiteralPath $envFile) {
-    foreach ($linea in Get-Content -LiteralPath $envFile) {
+    foreach ($linea in Get-Content -Encoding UTF8 -LiteralPath $envFile) {
         if ($linea -match '^\s*#' -or -not $linea.Trim()) {
             continue
         }
         $partes = $linea -split '=', 2
         if ($partes.Count -eq 2) {
-            $valores[$partes[0].Trim()] = $partes[1].Trim()
+            $valor = $partes[1].Trim()
+            # Igual que pydantic: las comillas que rodean el valor no son parte del valor
+            if ($valor.Length -ge 2 -and ($valor[0] -eq '"' -or $valor[0] -eq "'") -and $valor[-1] -eq $valor[0]) {
+                $valor = $valor.Substring(1, $valor.Length - 2)
+            }
+            $valores[$partes[0].Trim()] = $valor
         }
     }
 }
@@ -57,22 +62,31 @@ $storageConnection = Obtener-Valor 'AZURE_STORAGE_CONNECTION_STRING' $env:AZURE_
 $storageAccount = Obtener-Valor 'AZURE_STORAGE_ACCOUNT_NAME' $env:AZURE_STORAGE_ACCOUNT_NAME
 $cors = Obtener-Valor 'CORS_ORIGINS' $env:CORS_ORIGINS
 if (-not $cors) {
-    $cors = '[]'
+    throw 'Falta CORS_ORIGINS en .env.azure: sin ese valor el panel web no puede llamar a la API.'
 }
 
-$geminiApiKey = Obtener-Valor 'GEMINI_API_KEY' $env:GEMINI_API_KEY
-$firebaseCredentialsPath = Obtener-Valor 'FIREBASE_CREDENTIALS_PATH' $env:FIREBASE_CREDENTIALS_PATH
-$twilioAccountSid = Obtener-Valor 'TWILIO_ACCOUNT_SID' $env:TWILIO_ACCOUNT_SID
-$twilioAuthToken = Obtener-Valor 'TWILIO_AUTH_TOKEN' $env:TWILIO_AUTH_TOKEN
-$twilioFromNumber = Obtener-Valor 'TWILIO_FROM_NUMBER' $env:TWILIO_FROM_NUMBER
-
-$opcionales = @(
-    @{ EnvName = 'GEMINI_API_KEY'; SecretName = 'gemini-api-key'; Value = $geminiApiKey },
-    @{ EnvName = 'FIREBASE_CREDENTIALS_PATH'; SecretName = 'firebase-credentials-path'; Value = $firebaseCredentialsPath },
-    @{ EnvName = 'TWILIO_ACCOUNT_SID'; SecretName = 'twilio-account-sid'; Value = $twilioAccountSid },
-    @{ EnvName = 'TWILIO_AUTH_TOKEN'; SecretName = 'twilio-auth-token'; Value = $twilioAuthToken },
-    @{ EnvName = 'TWILIO_FROM_NUMBER'; SecretName = 'twilio-from-number'; Value = $twilioFromNumber }
+# Opcionales: solo se despliegan las que tengan valor en .env.azure (o en el entorno).
+# Cada nombre se convierte en un secreto: GEMINI_API_KEY -> gemini-api-key.
+$nombresOpcionales = @(
+    'GEMINI_API_KEY', 'GEMINI_MODEL', 'GEMINI_TIMEOUT',
+    'TWILIO_ACCOUNT_SID', 'TWILIO_AUTH_TOKEN', 'TWILIO_FROM_NUMBER',
+    'MAIL_ENABLED', 'SMTP_HOST', 'SMTP_PORT', 'SMTP_USER', 'SMTP_PASSWORD', 'MAIL_FROM', 'MAIL_FROM_NAME'
 )
+$opcionales = @()
+foreach ($nombre in $nombresOpcionales) {
+    $valor = Obtener-Valor $nombre ([Environment]::GetEnvironmentVariable($nombre))
+    $opcionales += @{ EnvName = $nombre; SecretName = $nombre.ToLower().Replace('_', '-'); Value = $valor }
+}
+
+# Firebase: el JSON no va en la imagen; se manda su contenido como secreto.
+$rutaFirebase = Obtener-Valor 'FIREBASE_CREDENTIALS_PATH' $env:FIREBASE_CREDENTIALS_PATH
+if ($rutaFirebase) {
+    if (-not (Test-Path -LiteralPath $rutaFirebase)) {
+        throw "FIREBASE_CREDENTIALS_PATH apunta a un archivo que no existe: $rutaFirebase"
+    }
+    $jsonFirebase = Get-Content -Raw -Encoding UTF8 -LiteralPath $rutaFirebase | ConvertFrom-Json | ConvertTo-Json -Compress
+    $opcionales += @{ EnvName = 'FIREBASE_CREDENTIALS_JSON'; SecretName = 'firebase-credentials-json'; Value = $jsonFirebase }
+}
 
 $envOpcional = @()
 $secretOpcional = @()
@@ -97,6 +111,15 @@ Comprobar-ExitCode "No se pudo habilitar el administrador del ACR $AcrName."
 
 $acrCred = az acr credential show -n $AcrName -o json | ConvertFrom-Json
 Comprobar-ExitCode "No se pudieron obtener credenciales del ACR $AcrName."
+
+# Las fotos y videos se guardan aqui: sin el contenedor, POST /reportes con evidencias da 500
+az storage container create -n $storageBucket --connection-string $storageConnection --public-access blob -o none
+Comprobar-ExitCode "No se pudo crear o comprobar el contenedor $storageBucket."
+$existeContenedor = az storage container exists -n $storageBucket --connection-string $storageConnection --query exists -o tsv
+Comprobar-ExitCode "No se pudo consultar el contenedor $storageBucket."
+if ($existeContenedor -ne 'true') {
+    throw "El contenedor $storageBucket no existe en $storageAccount."
+}
 
 az acr login -n $AcrName
 Comprobar-ExitCode "No se pudo iniciar sesión en el ACR $AcrName con Docker."
@@ -174,4 +197,18 @@ Comprobar-ExitCode 'No se pudo crear o actualizar el Container App.'
 $fqdn = az containerapp show -n $AppName -g $ResourceGroup --query properties.configuration.ingress.fqdn -o tsv
 Comprobar-ExitCode 'No se pudo obtener el FQDN del Container App.'
 Write-Host "API desplegada: https://$fqdn"
+Write-Host 'Esperando /health/ready (puede tardar un par de minutos)...'
+$lista = $false
+for ($intento = 1; $intento -le 20 -and -not $lista; $intento++) {
+    try {
+        $salud = Invoke-RestMethod -Uri "https://$fqdn/health/ready" -TimeoutSec 60
+        $lista = $salud.status -eq 'ok'
+    } catch {
+        Start-Sleep -Seconds 10
+    }
+}
+if (-not $lista) {
+    throw "La API no respondio /health/ready. Revisa: az containerapp logs show -n $AppName -g $ResourceGroup --tail 200"
+}
+Write-Host 'API lista: PostgreSQL, PostGIS y Redis en OK.'
 Write-Host "YAML generado en $yaml (contiene secretos; no subirlo)."
