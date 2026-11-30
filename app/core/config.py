@@ -27,6 +27,8 @@ class Settings(BaseSettings):
     gemini_base_url: str = "https://generativelanguage.googleapis.com/v1beta"
     gemini_timeout: int = 20
     firebase_credentials_path: str = ""
+    # Alternativa al archivo (nube): el contenido del JSON, como secreto del contenedor. Tiene prioridad.
+    firebase_credentials_json: str = ""
     twilio_account_sid: str = ""
     twilio_auth_token: str = ""
     twilio_from_number: str = ""
