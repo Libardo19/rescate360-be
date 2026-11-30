@@ -5,6 +5,13 @@ venv
 **/__pycache__
 **/*.pyc
 .pytest_cache
+# Secretos: nunca dentro de la imagen (llegan como variables del contenedor)
 .env
+.env.*
+!.env.example
+.deploy
+*service-account*.json
+*firebase-adminsdk*.json
+uploads
 docs
 *.log
