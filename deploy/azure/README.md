@@ -136,4 +136,6 @@ El crédito de Azure for Students es de $100 total durante 12 meses, no mensual:
 
 - `.env.azure` y `.deploy/containerapp.yaml` contienen secretos y están ignorados por Git.
 - El contenedor Blob se crea con acceso público de lectura para que la app pueda mostrar fotos. Si las evidencias deben ser privadas, cambia a SAS o CDN con identidad administrada.
-- Firebase push queda desactivado si no configuras `FIREBASE_CREDENTIALS_PATH`; el resto de la API funciona igual.
+- La imagen no lleva secretos: `.dockerignore` excluye `.env*`, `.deploy/` y el JSON de Firebase.
+- Firebase: pon en `.env.azure` la ruta local del JSON (`FIREBASE_CREDENTIALS_PATH=./firebase-service-account.json`). `deploy.ps1` manda su contenido como el secreto `FIREBASE_CREDENTIALS_JSON`. Sin ella el push queda desactivado y el resto funciona igual.
+- Gemini, Twilio y SMTP son opcionales: solo se despliegan las claves que tengan valor en `.env.azure`.

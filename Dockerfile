@@ -24,6 +24,8 @@ RUN if [ "$INSTALL_DEV" = "true" ]; then pip install -r requirements-dev.txt; el
 
 RUN useradd --create-home --uid 1000 appuser
 COPY --chown=appuser:appuser . .
+# La API la crea al arrancar y /app es de root: debe existir con dueño appuser
+RUN mkdir -p /app/uploads && chown appuser:appuser /app/uploads
 COPY docker/supervisord.conf /etc/supervisor/conf.d/rescate360.conf
 
 EXPOSE 8000

@@ -1,6 +1,7 @@
+import mimetypes
 from pathlib import Path
 
-from azure.storage.blob import BlobServiceClient
+from azure.storage.blob import BlobServiceClient, ContentSettings
 from sqlalchemy import text
 
 from app.core.config import get_settings
@@ -38,7 +39,8 @@ def main():
             omitidos += 1
             continue
         with archivo.open("rb") as contenido:
-            contenedor.upload_blob(name=ruta, data=contenido, overwrite=True)
+            tipo = ContentSettings(content_type=mimetypes.guess_type(ruta)[0])
+            contenedor.upload_blob(name=ruta, data=contenido, overwrite=True, content_settings=tipo)
         print(f"SUBIDO {ruta}")
         subidos += 1
 
