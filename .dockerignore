@@ -15,3 +15,4 @@ venv
 uploads
 docs
 *.log
+deploy.zip
